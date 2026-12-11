@@ -93,12 +93,8 @@ async function main() {
   assert.equal(employers.sources[0].page, 1);
   const typo = await ask("what are the compaby i worked on in my experience");
   assert.equal(typo.answer, employers.answer);
-  const full = await call("chat", 200, json({
-    question: "How many years of experience do i have", excerptsOnly: true, showFullPassages: true,
-  }));
-  assert.equal(full.mode, "excerpt");
-  assert.equal(full.answer, full.sources[0].text);
-  assert.match(full.answer, /Example Person/);
+  const informal = await ask("what all company I worked on in my experience?");
+  assert.equal(informal.answer, "Employers listed in the cited work history: Example Labs and Sample Studio.");
   await call("documents/" + resume.id, 200, { method: "DELETE" });
   const table = await call("documents", 201, file(
     "Plan        Monthly price\nStandard    25 USD\nPremium     45 USD",

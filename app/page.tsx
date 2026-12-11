@@ -3,19 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 type Doc = { id: string; title: string; version: number; passages: number };
-type Account = { email: string; generationAvailable: boolean };
-type Preferences = { mode: "concise" | "passages" | "generated"; expandSources: boolean };
-const defaults: Preferences = { mode: "concise", expandSources: false };
-function savedPreferences(email: string): Preferences {
-  try {
-    const value = JSON.parse(localStorage.getItem("document-lens:" + email) ?? "null");
-    const mode = value?.mode === "passages" ? "passages"
-      : value?.mode === "generated" || value?.generated === true ? "generated" : "concise";
-    return { mode, expandSources: value?.expandSources === true };
-  } catch {
-    return defaults;
-  }
-}
+type Account = { email: string };
 type Answer = {
   answer: string;
   mode: "excerpt" | "extracted" | "generated" | "insufficient";
@@ -33,9 +21,6 @@ const postJson = (input: object) => ({
 
 export default function Home() {
   const [email, setEmail] = useState<string | null>(null);
-  const [generationAvailable, setGenerationAvailable] = useState(false);
-  const [preferences, setPreferences] = useState(defaults);
-  const [settings, setSettings] = useState(false);
   const [ready, setReady] = useState(false);
   const [signup, setSignup] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
@@ -50,8 +35,6 @@ export default function Home() {
       const documents = await api<Doc[]>("documents");
       setDocs(documents);
       setEmail(user.email);
-      setGenerationAvailable(user.generationAvailable);
-      setPreferences(savedPreferences(user.email));
     }).catch(() => {}).finally(() => setReady(true));
   }, []);
   async function run(label: string, operation: () => Promise<void>) {
@@ -70,8 +53,6 @@ export default function Home() {
       }));
       setDocs(await api<Doc[]>("documents"));
       setEmail(user.email);
-      setGenerationAvailable(user.generationAvailable);
-      setPreferences(savedPreferences(user.email));
     });
   }
   async function upload(event: FormEvent<HTMLFormElement>) {
@@ -100,10 +81,7 @@ export default function Home() {
     const prompt = question.trim();
     if (!prompt) return;
     await run("Finding evidence…", async () => {
-      const result = await api<Answer>("chat", postJson({
-        question: prompt, excerptsOnly: !generationAvailable || preferences.mode !== "generated",
-        showFullPassages: preferences.mode === "passages",
-      }));
+      const result = await api<Answer>("chat", postJson({ question: prompt }));
       setConversation(current => [...current, { question: prompt, result }]);
       setQuestion("");
     });
@@ -116,17 +94,9 @@ export default function Home() {
       setReplace("");
       setDocs([]);
       setEmail(null);
-      setSettings(false);
       setSignup(false);
       setShowPassword(false);
     });
-  }
-  function updatePreferences(next: Preferences) {
-    if (email) {
-      try { localStorage.setItem("document-lens:" + email, JSON.stringify(next)); }
-      catch { setError("Browser storage is unavailable. These settings apply to this visit."); }
-    }
-    setPreferences(next);
   }
   return (
     <div className="mx-auto max-w-6xl px-5">
@@ -142,10 +112,6 @@ export default function Home() {
           </summary>
           <div className="absolute right-0 z-20 mt-2 w-64 rounded-xl border border-emerald-950/10 bg-white p-2 shadow-lg">
             <p className="break-all border-b border-emerald-950/10 px-3 py-2 text-slate-600">{email}</p>
-            <button className="block w-full rounded-lg px-3 py-2 text-left hover:bg-emerald-50" onClick={event => {
-              event.currentTarget.closest("details")?.removeAttribute("open");
-              setSettings(value => !value);
-            }}>{settings ? "Close settings" : "Settings"}</button>
             <button className="block w-full rounded-lg px-3 py-2 text-left text-red-800 hover:bg-red-50" disabled={!!busy} onClick={logout}>Sign out</button>
           </div>
         </details>}
@@ -153,34 +119,6 @@ export default function Home() {
       <main className="py-10">
         {email && error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         {busy && <p role="status" className="mb-4 text-sm text-emerald-800">{busy}</p>}
-        {email && settings && <section className="card mb-6">
-          <div className="flex items-center justify-between">
-            <h2 className="font-serif text-2xl">Settings</h2>
-            <button className="text-sm underline" onClick={() => setSettings(false)}>Close</button>
-          </div>
-          <label className="mt-4 block max-w-sm text-sm font-medium">
-            Answer mode
-            <select className="entry mt-1" value={!generationAvailable && preferences.mode === "generated" ? "concise" : preferences.mode}
-              onChange={event => {
-                const mode = event.target.value;
-                if (mode === "concise" || mode === "passages" || mode === "generated") updatePreferences({ ...preferences, mode });
-              }}>
-              <option value="concise">Short answers when available</option>
-              <option value="passages">Full source passages</option>
-              {generationAvailable && <option value="generated">Generated answers with citations</option>}
-            </select>
-          </label>
-          <p className="mt-2 text-xs text-slate-600">
-            {preferences.mode === "passages" ? "Show the full matching text in each new answer."
-              : preferences.mode === "generated" && generationAvailable ? "Send your question and relevant passages to OpenAI."
-              : "Show a short extracted answer when possible, with the source available below."}
-          </p>
-          <label className="mt-4 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={preferences.expandSources}
-              onChange={event => updatePreferences({ ...preferences, expandSources: event.target.checked })} />
-            Show source passages by default
-          </label>
-        </section>}
         {!ready ? <p role="status">Opening workspace…</p> : !email ? (
           <div className="grid items-center gap-8 lg:grid-cols-[1.2fr_1fr] lg:py-12">
             <div className="rounded-3xl bg-emerald-950 px-8 py-14 text-white md:p-14">
@@ -249,7 +187,7 @@ export default function Home() {
                   <h2 className="break-words font-semibold">{question}</h2>
                   {result.mode === "excerpt" && <p className="mt-3 text-xs font-semibold uppercase tracking-wide">Closest passage</p>}
                   <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{result.answer}</p>
-                  {result.sources.map((source, i) => <details key={i + ":" + preferences.expandSources} open={preferences.expandSources} className="mt-3 rounded-lg border border-emerald-950/10 bg-white p-3 text-sm">
+                  {result.sources.map((source, i) => <details key={i} className="mt-3 rounded-lg border border-emerald-950/10 bg-white p-3 text-sm">
                     <summary className="cursor-pointer break-words font-medium">{source.title} · v{source.version}{source.page > 0 && " · page " + source.page}</summary>
                     <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed text-slate-700">{source.text}</p>
                   </details>)}
