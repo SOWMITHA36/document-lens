@@ -24,6 +24,9 @@ export default function Home() {
   const [ready, setReady] = useState(false);
   const [signup, setSignup] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
+  const [forgot, setForgot] = useState(false);
+  const [resetToken, setResetToken] = useState<string | null>(null);
+  const [accountMessage, setAccountMessage] = useState("");
   const [docs, setDocs] = useState<Doc[]>([]);
   const [replace, setReplace] = useState("");
   const [question, setQuestion] = useState("");
@@ -31,11 +34,25 @@ export default function Home() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    api<Account>("me").then(async user => {
+    function readResetLink() {
+      const token = new URLSearchParams(window.location.hash.slice(1)).get("reset");
+      if (token === null) return false;
+      setResetToken(token);
+      setSignup(false);
+      setForgot(false);
+      setAccountMessage("");
+      setError("");
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setReady(true);
+      return true;
+    }
+    window.addEventListener("hashchange", readResetLink);
+    if (!readResetLink()) api<Account>("me").then(async user => {
       const documents = await api<Doc[]>("documents");
       setDocs(documents);
       setEmail(user.email);
     }).catch(() => {}).finally(() => setReady(true));
+    return () => window.removeEventListener("hashchange", readResetLink);
   }, []);
   async function run(label: string, operation: () => Promise<void>) {
     setError("");
@@ -53,7 +70,45 @@ export default function Home() {
       }));
       setDocs(await api<Doc[]>("documents"));
       setEmail(user.email);
+      setAccountMessage("");
     });
+  }
+  async function requestReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setAccountMessage("");
+    await run("Requesting link…", async () => {
+      const result = await api<{ message: string }>("password/request", postJson({ email: fields.get("email") }));
+      setAccountMessage(result.message);
+    });
+  }
+  async function resetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const password = fields.get("password");
+    if (password !== fields.get("confirm")) {
+      setError("The passwords do not match.");
+      return;
+    }
+    await run("Changing password…", async () => {
+      const result = await api<{ message: string }>("password/reset", postJson({ token: resetToken, password }));
+      setResetToken(null);
+      setForgot(false);
+      setEmail(null);
+      setDocs([]);
+      setConversation([]);
+      setQuestion("");
+      setReplace("");
+      setAccountMessage(result.message);
+    });
+  }
+  function showSignIn() {
+    setSignup(false);
+    setForgot(false);
+    setResetToken(null);
+    setShowPassword(false);
+    setError("");
+    setAccountMessage("");
   }
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,7 +160,7 @@ export default function Home() {
           <span aria-hidden="true" className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-950 font-serif text-2xl text-lime-200">D</span>
           <span className="text-lg font-semibold tracking-tight">Document Lens</span>
         </div>
-        {email && <details className="relative text-sm">
+        {email && resetToken === null && <details className="relative text-sm">
           <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl border border-emerald-950/15 bg-white px-3 py-2 font-medium focus-visible:outline-emerald-800">
             <span className="grid h-7 w-7 place-items-center rounded-full bg-emerald-900 text-xs uppercase text-white" aria-hidden="true">{email[0]}</span>
             <span>Account</span><span aria-hidden="true">▾</span>
@@ -117,18 +172,36 @@ export default function Home() {
         </details>}
       </header>
       <main className="py-10">
-        {email && error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {email && resetToken === null && error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         {busy && <p role="status" className="mb-4 text-sm text-emerald-800">{busy}</p>}
-        {!ready ? <p role="status">Opening workspace…</p> : !email ? (
+        {!ready ? <p role="status">Opening workspace…</p> : !email || resetToken !== null ? (
           <div className="grid items-center gap-8 lg:grid-cols-[1.2fr_1fr] lg:py-12">
             <div className="rounded-3xl bg-emerald-950 px-8 py-14 text-white md:p-14">
               <h1 className="max-w-lg font-serif text-5xl leading-tight md:text-6xl">Chat with your documents</h1>
               <p className="mt-5 max-w-sm text-base leading-relaxed text-emerald-100">Upload your files, ask a question, and check the source passage.</p>
             </div>
             <section className="card mx-auto w-full max-w-md">
-              <h2 className="mb-5 font-serif text-3xl">{signup ? "Create an account" : "Sign in"}</h2>
+              <h2 className="mb-5 font-serif text-3xl">{resetToken !== null ? "Set a new password" : forgot ? "Reset your password" : signup ? "Create an account" : "Sign in"}</h2>
               {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-              <form className="space-y-4" onSubmit={authenticate}>
+              {accountMessage && <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-3 text-sm">{accountMessage}</p>}
+              {resetToken !== null ? (
+                <form className="space-y-4" onSubmit={resetPassword}>
+                  <label className="block text-sm font-medium">New password
+                    <input className="entry mt-1" name="password" type="password" minLength={8} maxLength={128} autoComplete="new-password" required />
+                  </label>
+                  <label className="block text-sm font-medium">Confirm new password
+                    <input className="entry mt-1" name="confirm" type="password" minLength={8} maxLength={128} autoComplete="new-password" required />
+                  </label>
+                  <button className="action w-full" disabled={!!busy}>Change password</button>
+                </form>
+              ) : forgot ? (
+                <form className="space-y-4" onSubmit={requestReset}>
+                  <label className="block text-sm font-medium">Account email
+                    <input className="entry mt-1" name="email" type="email" autoComplete="email" required />
+                  </label>
+                  <button className="action w-full" disabled={!!busy}>Send reset link</button>
+                </form>
+              ) : <form className="space-y-4" onSubmit={authenticate}>
                 <label className="block text-sm font-medium">Email<input className="entry mt-1" name="email" type="email" autoComplete="email" required /></label>
                 <div>
                   <label className="block text-sm font-medium" htmlFor="account-password">Password</label>
@@ -145,10 +218,26 @@ export default function Home() {
                   </div>
                 </div>
                 <button className="action w-full" disabled={!!busy}>{signup ? "Create account" : "Sign in"}</button>
-              </form>
-              <button className="mt-4 text-sm underline" disabled={!!busy} onClick={() => { setSignup(!signup); setShowPassword(false); setError(""); }}>
+              </form>}
+              {resetToken !== null || forgot ? (
+                <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
+                  <button className="text-sm underline" disabled={!!busy} onClick={showSignIn}>Back to sign in</button>
+                  {resetToken !== null && <button className="text-sm underline" disabled={!!busy} onClick={() => {
+                    showSignIn();
+                    setForgot(true);
+                  }}>Request a new link</button>}
+                </div>
+              ) : <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2">
+                <button className="text-sm underline" disabled={!!busy} onClick={() => { setSignup(!signup); setShowPassword(false); setError(""); setAccountMessage(""); }}>
                 {signup ? "Already registered? Sign in" : "New here? Create an account"}
-              </button>
+                </button>
+                {!signup && <button className="text-sm underline" disabled={!!busy} onClick={() => {
+                  setForgot(true);
+                  setShowPassword(false);
+                  setError("");
+                  setAccountMessage("");
+                }}>Forgot password?</button>}
+              </div>}
             </section>
           </div>
         ) : (

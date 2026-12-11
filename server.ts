@@ -7,7 +7,8 @@ import path from "node:path";
 type Passage = { page: number; text: string };
 type Doc = { id: string; title: string; version: number; passages: Passage[] };
 type User = { email: string; salt: string; hash: string; docs: Doc[] };
-type Data = { users: User[]; sessions: { key: string; email: string; expires: number }[] };
+type Reset = { key: string; email: string; expires: number };
+type Data = { users: User[]; sessions: Reset[]; resets?: Reset[] };
 const dir = process.env.DATA_DIR || ".data";
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 const db = path.join(dir, "store.json");
@@ -33,8 +34,11 @@ app.use("/api", (req, res, next) => {
 const cookieName = "document_session";
 const cookieOptions = { httpOnly: true, sameSite: "strict" as const, secure: process.env.SECURE_COOKIES === "1" };
 const ttl = 7 * 86400_000;
-const sessionKey = (req: express.Request) => createHash("sha256")
-  .update(req.headers.cookie?.match(/(?:^|;\s*)document_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? "").digest("hex");
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+const sessionKey = (req: express.Request) =>
+  hashToken(req.headers.cookie?.match(/(?:^|;\s*)document_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? "");
+const validEmail = (input: unknown): input is string =>
+  typeof input === "string" && input.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.trim());
 const userFor = (req: express.Request) => {
   const key = sessionKey(req);
   const session = data.sessions.find(s => s.key === key && s.expires > Date.now());
@@ -53,7 +57,7 @@ app.post("/api/account/:action", (req, res) => {
   const signup = req.params.action === "signup";
   if (!signup && req.params.action !== "login") return res.sendStatus(404);
   const { email: input, password } = req.body ?? {};
-  if (typeof input !== "string" || input.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.trim()) ||
+  if (!validEmail(input) ||
     typeof password !== "string" || password.length < (signup ? 8 : 1) || password.length > 128) {
     return res.status(400).json({ error: signup ? "Enter an email and a password of 8 to 128 characters." : "Enter your email and password." });
   }
@@ -70,7 +74,7 @@ app.post("/api/account/:action", (req, res) => {
   save(draft => {
     if (signup) draft.users.push({ email, salt, hash: hash.toString("hex"), docs: [] });
     draft.sessions = draft.sessions.filter(s => s.expires > now && s.key !== previous);
-    draft.sessions.push({ email, key: createHash("sha256").update(token).digest("hex"), expires: now + ttl });
+    draft.sessions.push({ email, key: hashToken(token), expires: now + ttl });
   });
   return res.cookie(cookieName, token, { ...cookieOptions, maxAge: ttl }).json({ email });
 });
@@ -81,6 +85,95 @@ app.post("/api/logout", (req, res) => {
     draft.sessions = draft.sessions.filter(s => s.key !== key);
   });
   res.clearCookie(cookieName, cookieOptions).json({});
+});
+
+const resetLifetime = 20 * 60_000;
+const origin = new URL(process.env.PUBLIC_APP_URL || "http://127.0.0.1:3000");
+const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname);
+const testOutbox = process.env.RESET_TEST_OUTBOX === "1" && loopback;
+const emailReady = Boolean(process.env.RESEND_API_KEY && process.env.RESET_EMAIL_FROM) &&
+  (origin.protocol === "https:" || (loopback && origin.protocol === "http:"));
+let resetWindow = 0;
+let resetRequests = 0;
+
+async function deliverReset(email: string) {
+  if (!data.users.some(user => user.email === email)) return;
+  const now = Date.now();
+  if (data.resets?.some(reset => reset.email === email && reset.expires > now + resetLifetime - 60_000)) return;
+  const token = randomBytes(32).toString("hex");
+  const key = hashToken(token);
+  const link = new URL("/", origin.origin);
+  link.hash = "reset=" + token;
+  save(draft => {
+    draft.resets = (draft.resets ?? []).filter(reset => reset.expires > now && reset.email !== email);
+    draft.resets.push({ key, email, expires: now + resetLifetime });
+  });
+  try {
+    if (testOutbox) {
+      const outbox = path.join(dir, "reset-outbox");
+      mkdirSync(outbox, { recursive: true, mode: 0o700 });
+      writeFileSync(path.join(outbox, hashToken(email) + ".json"), JSON.stringify({ email, link: link.href }), { mode: 0o600 });
+      return;
+    }
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        from: process.env.RESET_EMAIL_FROM,
+        to: [email],
+        subject: "Reset your Document Lens password",
+        text: "Open this link within 20 minutes to set a new password.\n\n" + link.href +
+          "\n\nIf you did not ask to reset your password, you can ignore this message.",
+      }),
+    });
+    if (!response.ok) throw new Error("Email was rejected.");
+  } catch {
+    save(draft => { draft.resets = (draft.resets ?? []).filter(reset => reset.key !== key); });
+    console.error("Password reset delivery failed.");
+  }
+}
+
+app.post("/api/password/request", (req, res) => {
+  const { email } = req.body ?? {};
+  if (!validEmail(email)) return res.status(400).json({ error: "Enter a valid email address." });
+  if (!emailReady && !testOutbox) {
+    return res.status(503).json({ error: "Password reset email is unavailable in this workspace." });
+  }
+  const now = Date.now();
+  if (now >= resetWindow) { resetWindow = now + 60_000; resetRequests = 0; }
+  if (++resetRequests > 20) return res.status(429).json({ error: "Try again in one minute." });
+  res.status(202).json({ message: "If an account uses this email, a reset link will be sent." });
+  setImmediate(() => {
+    void deliverReset(email.trim().toLowerCase()).catch(() => console.error("Password reset could not be queued."));
+  });
+});
+
+app.post("/api/password/reset", (req, res) => {
+  const { token, password } = req.body ?? {};
+  const invalid = "This reset link is invalid or expired. Request a new link.";
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+    return res.status(400).json({ error: invalid });
+  }
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    return res.status(400).json({ error: "Use a password of 8 to 128 characters." });
+  }
+  const key = hashToken(token);
+  const now = Date.now();
+  const reset = data.resets?.find(item => item.key === key && item.expires > now);
+  if (!reset || !data.users.some(user => user.email === reset.email)) {
+    return res.status(400).json({ error: invalid });
+  }
+  const salt = randomBytes(16).toString("hex");
+  const hash = scryptSync(password, salt, 64).toString("hex");
+  save(draft => {
+    const user = draft.users.find(item => item.email === reset.email)!;
+    user.salt = salt;
+    user.hash = hash;
+    draft.resets = (draft.resets ?? []).filter(item => item.email !== reset.email && item.expires > now);
+    draft.sessions = draft.sessions.filter(session => session.email !== reset.email);
+  });
+  return res.clearCookie(cookieName, cookieOptions).json({ message: "Password changed. Sign in with your new password." });
 });
 const summary = ({ id, title, version, passages }: Doc) => ({ id, title, version, passages: passages.length });
 app.get("/api/documents", auth, (req, res) => res.json(userFor(req)!.docs.map(summary)));
@@ -326,4 +419,5 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   console.error("Request failed:", error instanceof Error ? error.name : "Unknown error");
   return res.status(500).json({ error: "The request could not be completed." });
 });
-app.listen(3001, "127.0.0.1", () => console.log("API listening on http://127.0.0.1:3001"));
+const apiPort = Number(process.env.API_PORT || "3001");
+app.listen(apiPort, "127.0.0.1").on("listening", () => console.log("API listening on http://127.0.0.1:" + apiPort));

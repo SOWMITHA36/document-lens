@@ -8,6 +8,12 @@ Use Node.js 22.18+ or 24 LTS. Install dependencies once with `npm ci`. Run **`np
 
 The app works locally without credentials. It shows short extracted answers when available and a brief preview otherwise. Open a citation for the full supporting passage. To enable generated RAG answers for the workspace, copy `.env.example` to `.env.local`, set `OPENAI_API_KEY`, and restart. The server may then send a question and up to four relevant passages to OpenAI. Configure this only for a workspace where users are authorized to share relevant material with the provider. Only Express reads the key.
 
+## Password reset
+
+The sign-in form includes **Forgot password?**. For email delivery, set `RESEND_API_KEY`, `RESET_EMAIL_FROM` (an address on your verified sender domain), and `PUBLIC_APP_URL` in `.env.local`, then restart. Use the HTTPS app URL for internet deployments. The recipient gets a single-use link that expires after 20 minutes. A successful reset revokes existing sessions and preserves the account's documents.
+
+For a local test without sending email, start the app with `RESET_TEST_OUTBOX=1` and a disposable `DATA_DIR`. The server writes the link to `reset-outbox` inside that data directory. Keep this mode off for real accounts because the outbox contains usable reset links. Run `node reset-smoke.ts` with the same `DATA_DIR` while the local test app is running. Set `APP_URL` to test another local API address.
+
 ## How it works
 
 - Next.js and Tailwind render the interface. Same-origin requests proxy to an Express server bound to loopback. Both are written in TypeScript.
