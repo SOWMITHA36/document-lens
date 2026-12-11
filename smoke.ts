@@ -96,6 +96,15 @@ async function main() {
   const informal = await ask("what all company I worked on in my experience?");
   assert.equal(informal.answer, "Employers listed in the cited work history: Example Labs and Sample Studio.");
   await call("documents/" + resume.id, 200, { method: "DELETE" });
+  await call("documents", 201, file(
+    "EDUCATION\nMaster of Computer Application, VIT University 06/2024\nBachelor of Computer Application, VIT University 06/2020\nBachelor of Science, Other University 06/2019",
+    "Education.pdf",
+  ));
+  const degree = await ask("What degree did I earn at VIT University?");
+  assert.match(degree.answer, /Master of Computer Application at VIT University/);
+  assert.match(degree.answer, /Bachelor of Computer Application at VIT University/);
+  assert.doesNotMatch(degree.answer, /Other University/);
+  assert.equal(degree.sources[0].page, 1);
   const table = await call("documents", 201, file(
     "Plan        Monthly price\nStandard    25 USD\nPremium     45 USD",
     "Pricing.pdf",

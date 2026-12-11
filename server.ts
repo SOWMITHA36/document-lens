@@ -295,6 +295,27 @@ app.post("/api/chat", auth, async (req, res) => {
   function extracted(answer: string, sources: Source[]) {
     return { answer, sources, mode: "extracted" };
   }
+  if (/\b(?:degrees?|qualifications?|graduat(?:e|ed|ion)|education)\b/i.test(question)) {
+    const institution = question.match(/\b(?:at|from)\s+([^?!]+?)[.!?]*$/i)?.[1];
+    const schoolTerms = institution ? [...terms(institution)] : [];
+    const degrees = new Map<string, { degree: string; school: string; source: Source }>();
+    for (const { words: _words, ...source } of candidates) {
+      const credentials = /\b((?:bachelor|master|doctor|associate)(?:['’]s)?\s+(?:of|in)\s+[\p{L}& -]{2,65}|Ph\.?D\.?|M\.?B\.?A\.?)\s*[,–—]\s*([\p{L}][\p{L} &'’.-]{1,70}?)(?=\s+\d{1,2}\s*\/\s*\d{4}|\s+\d{4}\b|[\r\n;]|$)/giu;
+      for (const [, rawDegree, rawSchool] of source.text.matchAll(credentials)) {
+        const degree = rawDegree.trim().replace(/\s+/g, " ");
+        const school = rawSchool.trim().replace(/\s+/g, " ");
+        const words = terms(school);
+        if (schoolTerms.some(word => !words.has(word))) continue;
+        const key = (degree + "|" + school).toLowerCase();
+        if (!degrees.has(key)) degrees.set(key, { degree, school, source });
+      }
+    }
+    const matches = [...degrees.values()].slice(0, 6);
+    if (matches.length) return res.json(extracted(
+      new Intl.ListFormat("en").format(matches.map(item => item.degree + " at " + item.school)) + ".",
+      [...new Set(matches.map(item => item.source))],
+    ));
+  }
   const phoneQuestion = /\b(?:phone|mobile|telephone|tel|contact)\s*(?:no\.?|number)\b/i.test(question);
   const overviewQuestion = /\b(?:what (?:is|does) (?:this |the )?(?:doc(?:ument)?|file|pdf)(?:.{0,30}about|\s+says?\b)|(?:summari[sz]e|overview of) (?:this |the |my )?(?:doc(?:ument)?s?|file|pdf))\b/i.test(question);
   const employerQuestion = question.replace(/\bcompa[bm](y|ies)\b/gi, "compan$1");
