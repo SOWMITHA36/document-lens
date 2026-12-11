@@ -84,7 +84,8 @@ export default function Home() {
   }
   async function resetPassword(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
     const password = fields.get("password");
     if (password !== fields.get("confirm")) {
       setError("The passwords do not match.");
@@ -92,6 +93,8 @@ export default function Home() {
     }
     await run("Changing password…", async () => {
       const result = await api<{ message: string }>("password/reset", postJson({ token: resetToken, password }));
+      form.reset();
+      setShowPassword(false);
       setResetToken(null);
       setForgot(false);
       setEmail(null);
@@ -185,7 +188,7 @@ export default function Home() {
               {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
               {accountMessage && <p role="status" className="mb-4 rounded-xl bg-emerald-50 p-3 text-sm">{accountMessage}</p>}
               {resetToken !== null ? (
-                <form className="space-y-4" onSubmit={resetPassword}>
+                <form key="reset-password" className="space-y-4" onSubmit={resetPassword}>
                   <label className="block text-sm font-medium">New password
                     <input className="entry mt-1" name="password" type="password" minLength={8} maxLength={128} autoComplete="new-password" required />
                   </label>
@@ -195,13 +198,13 @@ export default function Home() {
                   <button className="action w-full" disabled={!!busy}>Change password</button>
                 </form>
               ) : forgot ? (
-                <form className="space-y-4" onSubmit={requestReset}>
+                <form key="request-reset" className="space-y-4" onSubmit={requestReset}>
                   <label className="block text-sm font-medium">Account email
                     <input className="entry mt-1" name="email" type="email" autoComplete="email" required />
                   </label>
                   <button className="action w-full" disabled={!!busy}>Send reset link</button>
                 </form>
-              ) : <form className="space-y-4" onSubmit={authenticate}>
+              ) : <form key={signup ? "signup" : "signin"} className="space-y-4" onSubmit={authenticate}>
                 <label className="block text-sm font-medium">Email<input className="entry mt-1" name="email" type="email" autoComplete="email" required /></label>
                 <div>
                   <label className="block text-sm font-medium" htmlFor="account-password">Password</label>
