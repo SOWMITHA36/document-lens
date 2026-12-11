@@ -171,7 +171,10 @@ app.post("/api/chat", auth, async (req, res) => {
     ...passage, documentId: doc.id, title: doc.title, version: doc.version, words: terms(passage.text),
   })));
   const phoneQuestion = /\b(?:phone|mobile|telephone|tel|contact)\s*(?:no\.?|number)\b/i.test(question);
-  const overviewQuestion = /\b(?:what (?:is|does) (?:this |the )?(?:doc(?:ument)?|file|pdf).{0,30}about|(?:summari[sz]e|overview of) (?:this |the |my )?(?:doc(?:ument)?s?|file|pdf))\b/i.test(question);
+  const overviewQuestion = /\b(?:what (?:is|does) (?:this |the )?(?:doc(?:ument)?|file|pdf)(?:.{0,30}about|\s+says?\b)|(?:summari[sz]e|overview of) (?:this |the |my )?(?:doc(?:ument)?s?|file|pdf))\b/i.test(question);
+  const experienceQuestion = /\b(?:work|professional|employment)\s+(?:experience|history)\b|\bwhere\s+(?:did|has)\b.{0,35}\bwork(?:ed)?\b/i.test(question);
+  const experienceHeading = /\b(?:experience|employment|career\s+history)\b/i;
+  const experience = experienceQuestion ? candidates.filter(source => experienceHeading.test(source.text)) : [];
   if (phoneQuestion) {
     const matches = new Map<string, { number: string; source: Omit<(typeof candidates)[number], "words"> }>();
     for (const { words: _words, ...source } of candidates) {
@@ -220,7 +223,9 @@ app.post("/api/chat", auth, async (req, res) => {
     return { source, count: matches.length, score: matches.reduce((sum, weight) => sum + weight, 0) };
   }).filter(item => item.count >= Math.max(1, Math.ceil(query.length * 0.55)))
     .sort((a, b) => b.score - a.score).slice(0, 4).map(item => item.source);
-  const evidence = overviewQuestion ? candidates.slice(0, 4).map(({ words: _words, ...source }) => source) : ranked;
+  const evidence = overviewQuestion || experience.length
+    ? (overviewQuestion ? candidates : experience).slice(0, 4).map(({ words: _words, ...source }) => source)
+    : ranked;
   if (!evidence.length) return res.json(unsure);
   let output = { answer: evidence[0].text, sources: evidence.slice(0, 1), mode: "excerpt" };
   if (process.env.OPENAI_API_KEY) {

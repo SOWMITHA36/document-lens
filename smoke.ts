@@ -16,7 +16,8 @@ const json = (body: object) => ({ method: "POST", headers: { "Content-Type": "ap
 const register = () => call("account/signup", 200, json({ email: randomUUID() + "@example.test", password: "sample-password" }));
 function pdf(text: string) {
   const escaped = text.replace(/[\\()]/g, character => "\\" + character);
-  const stream = "BT /F1 14 Tf 50 700 Td (" + escaped + ") Tj ET";
+  const lines = escaped.split("\n").map(line => "(" + line + ") Tj");
+  const stream = "BT /F1 14 Tf 18 TL 50 700 Td " + lines.join(" T* ") + " ET";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -69,7 +70,7 @@ async function main() {
   assert.deepEqual(await call("documents", 200), []);
   assert.equal((await ask("What is the annual leave allowance?")).mode, "insufficient");
   const resume = await call("documents", 201, file(
-    "Example Candidate. +1 (202) 555-0147. Education: Computer Science. Skills: TypeScript. Experience: Software development.",
+    "Example Person. +1 (202) 555-0147.\nEducation: Computer Science. Skills: TypeScript.\nEmployment History: Software Engineer at Example Labs.",
     "Sample resume.pdf",
   ));
   const phone = await ask("what is the phone number in the doc");
@@ -78,6 +79,10 @@ async function main() {
   const overview = await ask("what does the doc is about explain");
   assert.match(overview.answer, /résumé/);
   assert.equal(overview.sources[0].documentId, resume.id);
+  assert.match((await ask("what does the doc says")).answer, /résumé/);
+  const experience = await ask("work experience of the candidate");
+  assert.match(experience.answer, /Software Engineer at Example Labs/);
+  assert.equal(experience.sources[0].documentId, resume.id);
   await call("documents/" + resume.id, 200, { method: "DELETE" });
   await call("logout", 200, { method: "POST" });
   cookie = owner;
