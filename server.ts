@@ -170,13 +170,57 @@ app.post("/api/chat", auth, async (req, res) => {
   const candidates = userFor(req)!.docs.flatMap(doc => doc.passages.map(passage => ({
     ...passage, documentId: doc.id, title: doc.title, version: doc.version, words: terms(passage.text),
   })));
+  const phoneQuestion = /\b(?:phone|mobile|telephone|tel|contact)\s*(?:no\.?|number)\b/i.test(question);
+  const overviewQuestion = /\b(?:what (?:is|does) (?:this |the )?(?:doc(?:ument)?|file|pdf).{0,30}about|(?:summari[sz]e|overview of) (?:this |the |my )?(?:doc(?:ument)?s?|file|pdf))\b/i.test(question);
+  if (phoneQuestion) {
+    const matches = new Map<string, { number: string; source: Omit<(typeof candidates)[number], "words"> }>();
+    for (const { words: _words, ...source } of candidates) {
+      for (const match of source.text.matchAll(/(?<![\w-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,5})[ .-]?\d{2,5}[ .-]?\d{3,5}(?![\w-])/g)) {
+        const number = match[0];
+        const digits = number.replace(/\D/g, "");
+        if (digits.length >= 10 && digits.length <= 15 && !matches.has(digits)) {
+          matches.set(digits, { number, source });
+        }
+      }
+    }
+    const found = [...matches.values()].slice(0, 4);
+    if (found.length) return res.json({
+      answer: "Possible phone numbers in your documents: " + found.map(item => item.number).join(", "),
+      sources: found.map(item => item.source),
+      mode: "extracted",
+    });
+  }
+  if (overviewQuestion && candidates.length && !process.env.OPENAI_API_KEY) {
+    const first = new Map<string, Omit<(typeof candidates)[number], "words">>();
+    for (const { words: _words, ...source } of candidates) {
+      if (!first.has(source.documentId)) first.set(source.documentId, source);
+    }
+    const sources = first.size === 1
+      ? candidates.slice(0, 4).map(({ words: _words, ...source }) => source)
+      : [...first.values()].slice(0, 4);
+    const text = sources.map(source => source.text).join(" ");
+    const topics = ["education", "skills", "experience", "projects", "certifications"]
+      .filter(topic => terms(text).has(topic.replace(/s$/, "")) || text.toLowerCase().includes(topic));
+    const resume = first.size === 1 && topics.length >= 2 &&
+      topics.some(topic => topic === "skills" || topic === "experience");
+    return res.json({
+      answer: resume
+        ? "This appears to be a résumé. It covers " + new Intl.ListFormat("en").format(topics) + "."
+        : "Here is how " + (first.size === 1 ? sources[0].title + " begins:" : "your documents begin:") +
+          "\n\n" + [...first.values()].slice(0, 4).map(source =>
+            source.title + "\n" + source.text.split(/\s+/).slice(0, 35).join(" ")).join("\n\n"),
+      sources,
+      mode: "extracted",
+    });
+  }
   const weights = query.map(word => Math.log(1 + (candidates.length + 1) /
     (1 + candidates.filter(item => item.words.has(word)).length)));
-  const evidence = candidates.map(({ words, ...source }) => {
+  const ranked = candidates.map(({ words, ...source }) => {
     const matches = query.flatMap((word, index) => words.has(word) ? [weights[index]] : []);
     return { source, count: matches.length, score: matches.reduce((sum, weight) => sum + weight, 0) };
   }).filter(item => item.count >= Math.max(1, Math.ceil(query.length * 0.55)))
     .sort((a, b) => b.score - a.score).slice(0, 4).map(item => item.source);
+  const evidence = overviewQuestion ? candidates.slice(0, 4).map(({ words: _words, ...source }) => source) : ranked;
   if (!evidence.length) return res.json(unsure);
   let output = { answer: evidence[0].text, sources: evidence.slice(0, 1), mode: "excerpt" };
   if (process.env.OPENAI_API_KEY) {

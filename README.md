@@ -18,6 +18,8 @@ The app works locally without credentials in excerpt mode. To enable generated R
 
 ## Scope and trade-offs
 
+Phone-number questions look for number patterns in the current library and show their source passages. In local mode, broad overview questions use introductory excerpts or recognizable résumé topics. A phone-shaped number can still be an identifier, so the result labels it as possible.
+
 I would defend querying only the active documents owned by the signed-in account. It puts tenant isolation and document lifecycle ahead of ranking quality. The local single-process store makes the first version easy to run and allows an atomic file rename for each write. Multiple API instances would need transactional shared storage, per-user limits, and backed-up deployment operations.
 
 Keyword retrieval makes ranking transparent and runnable without a vector service, but it misses paraphrases and can retrieve a related passage that lacks the answer. Excerpt mode reports what it found. Generation uses a prompt that treats documents as untrusted and a server-side source-ID check. A valid citation still cannot prove that every generated claim follows from the evidence. Adversarial content and unsupported claims are the biggest model risks; excerpts and direct source inspection help users verify answers.

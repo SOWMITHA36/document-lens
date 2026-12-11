@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 type Doc = { id: string; title: string; version: number; passages: number };
 type Answer = {
   answer: string;
-  mode: "excerpt" | "generated" | "insufficient";
+  mode: "excerpt" | "extracted" | "generated" | "insufficient";
   sources: { documentId: string; title: string; version: number; page: number; text: string }[];
 };
 async function api<T>(route: string, init?: RequestInit): Promise<T> {
