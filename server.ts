@@ -127,10 +127,18 @@ async function deliverReset(email: string) {
           "\n\nIf you did not ask to reset your password, you can ignore this message.",
       }),
     });
-    if (!response.ok) throw new Error("Email was rejected.");
-  } catch {
+    if (!response.ok) {
+      const rejection = await response.json().catch(() => null);
+      const testRecipient = typeof rejection?.message === "string" && /only send testing emails/i.test(rejection.message);
+      throw new Error("Resend returned HTTP " + response.status +
+        (testRecipient ? " (test sender requires the Resend account email)." : "."));
+    }
+  } catch (error) {
     save(draft => { draft.resets = (draft.resets ?? []).filter(reset => reset.key !== key); });
-    console.error("Password reset delivery failed.");
+    const cause = error instanceof Error ? error.cause : undefined;
+    const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+    const reason = error instanceof Error && error.message.startsWith("Resend returned HTTP ") ? error.message : code;
+    console.error("Password reset delivery failed.", reason ?? "");
   }
 }
 
