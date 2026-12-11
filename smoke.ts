@@ -70,7 +70,7 @@ async function main() {
   assert.deepEqual(await call("documents", 200), []);
   assert.equal((await ask("What is the annual leave allowance?")).mode, "insufficient");
   const resume = await call("documents", 201, file(
-    "Example Person. +1 (202) 555-0147.\nEducation: Computer Science. Skills: TypeScript.\nEmployment History: Software Engineer at Example Labs.",
+    "Example Person. +1 (202) 555-0147.\nEducation: Computer Science. Skills: TypeScript.\nSoftware developer with 1.6+ years of experience.\nEmployment History: Software Engineer at Example Labs.",
     "Sample resume.pdf",
   ));
   const phone = await ask("what is the phone number in the doc");
@@ -83,6 +83,9 @@ async function main() {
   const experience = await ask("work experience of the candidate");
   assert.match(experience.answer, /Software Engineer at Example Labs/);
   assert.equal(experience.sources[0].documentId, resume.id);
+  const duration = await ask("How many years of experience do i have");
+  assert.equal(duration.answer, "1.6+ years of experience.");
+  assert.equal(duration.sources[0].page, 1);
   await call("documents/" + resume.id, 200, { method: "DELETE" });
   await call("logout", 200, { method: "POST" });
   cookie = owner;

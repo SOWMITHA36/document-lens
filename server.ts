@@ -175,6 +175,22 @@ app.post("/api/chat", auth, async (req, res) => {
   const experienceQuestion = /\b(?:work|professional|employment)\s+(?:experience|history)\b|\bwhere\s+(?:did|has)\b.{0,35}\bwork(?:ed)?\b/i.test(question);
   const experienceHeading = /\b(?:experience|employment|career\s+history)\b/i;
   const experience = experienceQuestion ? candidates.filter(source => experienceHeading.test(source.text)) : [];
+  if (/\b(?:how (?:many|much) (?:years? of )?(?:(?:work|professional) )?experience|(?:years?|length) of (?:(?:work|professional) )?experience)\b/i.test(question)) {
+    const durations = new Map<string, Omit<(typeof candidates)[number], "words">>();
+    for (const { words: _words, ...source } of candidates) {
+      for (const match of source.text.matchAll(/\b(\d+(?:\.\d+)?\s*\+?)\s+years?\s+(?:of\s+)?(?:(?:work|professional)\s+)?experience\b/gi)) {
+        const duration = match[1].replace(/\s/g, "");
+        if (!durations.has(duration)) durations.set(duration, source);
+      }
+    }
+    const statements = [...durations.entries()].slice(0, 4);
+    if (statements.length) return res.json({
+      answer: statements.map(([duration, source]) => duration + (duration === "1" ? " year" : " years") +
+        " of experience" + (statements.length > 1 ? " (" + source.title + ")" : "") + ".").join("\n"),
+      sources: statements.map(([, source]) => source),
+      mode: "extracted",
+    });
+  }
   if (phoneQuestion) {
     const matches = new Map<string, { number: string; source: Omit<(typeof candidates)[number], "words"> }>();
     for (const { words: _words, ...source } of candidates) {
