@@ -6,7 +6,7 @@ Sign up, upload your documents, and ask questions with source passages you can v
 
 Use Node.js 22.18+ or 24 LTS. Install dependencies once with `npm ci`. Run **`npm start`** to start the Next.js UI and Express API together, then open http://127.0.0.1:3000.
 
-The app works locally without credentials in excerpt mode. To enable generated RAG answers, copy `.env.example` to `.env.local`, set `OPENAI_API_KEY`, and restart. Only the Express process reads the key. Open **Account → Settings** and select generated answers. That mode sends the question and up to four relevant passages to OpenAI. The same menu lets users open citations by default or sign out. Preferences are stored per account in the current browser.
+The app works locally without credentials. In **Account → Settings**, choose **Short answers when available** for extracted facts with citations or **Full source passages** to show the matching text directly. You can also open citations by default. To enable generated RAG answers, copy `.env.example` to `.env.local`, set `OPENAI_API_KEY`, and restart. The generated mode then appears in Settings and sends the question and up to four relevant passages to OpenAI when generation runs. Only Express reads the key. Preferences are stored per account in the current browser.
 
 ## How it works
 

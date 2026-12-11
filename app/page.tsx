@@ -4,12 +4,14 @@ import { useEffect, useState, type FormEvent } from "react";
 
 type Doc = { id: string; title: string; version: number; passages: number };
 type Account = { email: string; generationAvailable: boolean };
-type Preferences = { generated: boolean; expandSources: boolean };
-const defaults: Preferences = { generated: false, expandSources: false };
+type Preferences = { mode: "concise" | "passages" | "generated"; expandSources: boolean };
+const defaults: Preferences = { mode: "concise", expandSources: false };
 function savedPreferences(email: string): Preferences {
   try {
     const value = JSON.parse(localStorage.getItem("document-lens:" + email) ?? "null");
-    return { generated: value?.generated === true, expandSources: value?.expandSources === true };
+    const mode = value?.mode === "passages" ? "passages"
+      : value?.mode === "generated" || value?.generated === true ? "generated" : "concise";
+    return { mode, expandSources: value?.expandSources === true };
   } catch {
     return defaults;
   }
@@ -36,6 +38,7 @@ export default function Home() {
   const [settings, setSettings] = useState(false);
   const [ready, setReady] = useState(false);
   const [signup, setSignup] = useState(true);
+  const [showPassword, setShowPassword] = useState(false);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [replace, setReplace] = useState("");
   const [question, setQuestion] = useState("");
@@ -98,7 +101,8 @@ export default function Home() {
     if (!prompt) return;
     await run("Finding evidence…", async () => {
       const result = await api<Answer>("chat", postJson({
-        question: prompt, excerptsOnly: !generationAvailable || !preferences.generated,
+        question: prompt, excerptsOnly: !generationAvailable || preferences.mode !== "generated",
+        showFullPassages: preferences.mode === "passages",
       }));
       setConversation(current => [...current, { question: prompt, result }]);
       setQuestion("");
@@ -114,6 +118,7 @@ export default function Home() {
       setEmail(null);
       setSettings(false);
       setSignup(false);
+      setShowPassword(false);
     });
   }
   function updatePreferences(next: Preferences) {
@@ -146,7 +151,7 @@ export default function Home() {
         </details>}
       </header>
       <main className="py-10">
-        {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {email && error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         {busy && <p role="status" className="mb-4 text-sm text-emerald-800">{busy}</p>}
         {email && settings && <section className="card mb-6">
           <div className="flex items-center justify-between">
@@ -155,15 +160,21 @@ export default function Home() {
           </div>
           <label className="mt-4 block max-w-sm text-sm font-medium">
             Answer mode
-            <select className="entry mt-1" value={generationAvailable && preferences.generated ? "generated" : "excerpts"}
-              onChange={event => updatePreferences({ ...preferences, generated: event.target.value === "generated" })}>
-              <option value="excerpts">Source excerpts and extracted facts</option>
-              <option value="generated" disabled={!generationAvailable}>Generated answers with citations</option>
+            <select className="entry mt-1" value={!generationAvailable && preferences.mode === "generated" ? "concise" : preferences.mode}
+              onChange={event => {
+                const mode = event.target.value;
+                if (mode === "concise" || mode === "passages" || mode === "generated") updatePreferences({ ...preferences, mode });
+              }}>
+              <option value="concise">Short answers when available</option>
+              <option value="passages">Full source passages</option>
+              {generationAvailable && <option value="generated">Generated answers with citations</option>}
             </select>
           </label>
-          <p className="mt-2 text-xs text-slate-600">{generationAvailable
-            ? "Generated answers send your question and relevant passages to OpenAI."
-            : "Generated answers become available when the workspace has an OpenAI API key."}</p>
+          <p className="mt-2 text-xs text-slate-600">
+            {preferences.mode === "passages" ? "Show the full matching text in each new answer."
+              : preferences.mode === "generated" && generationAvailable ? "Send your question and relevant passages to OpenAI."
+              : "Show a short extracted answer when possible, with the source available below."}
+          </p>
           <label className="mt-4 flex items-center gap-2 text-sm">
             <input type="checkbox" checked={preferences.expandSources}
               onChange={event => updatePreferences({ ...preferences, expandSources: event.target.checked })} />
@@ -178,12 +189,26 @@ export default function Home() {
             </div>
             <section className="card mx-auto w-full max-w-md">
               <h2 className="mb-5 font-serif text-3xl">{signup ? "Create an account" : "Sign in"}</h2>
+              {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
               <form className="space-y-4" onSubmit={authenticate}>
                 <label className="block text-sm font-medium">Email<input className="entry mt-1" name="email" type="email" autoComplete="email" required /></label>
-                <label className="block text-sm font-medium">Password<input className="entry mt-1" name="password" type="password" autoComplete={signup ? "new-password" : "current-password"} minLength={signup ? 8 : undefined} maxLength={128} required /></label>
+                <div>
+                  <label className="block text-sm font-medium" htmlFor="account-password">Password</label>
+                  <div className="relative mt-1">
+                    <input id="account-password" className="entry pr-12" name="password" type={showPassword ? "text" : "password"} autoComplete={signup ? "new-password" : "current-password"} minLength={signup ? 8 : undefined} maxLength={128} required />
+                    <button type="button" className="absolute inset-y-1 right-1 grid w-10 place-items-center rounded-lg text-emerald-900 hover:bg-emerald-50 focus-visible:outline-emerald-800"
+                      aria-label={showPassword ? "Hide password" : "Show password"} aria-controls="account-password"
+                      onClick={() => setShowPassword(value => !value)}>
+                      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="2.5" />
+                        {showPassword && <path d="m4 4 16 16" />}
+                      </svg>
+                    </button>
+                  </div>
+                </div>
                 <button className="action w-full" disabled={!!busy}>{signup ? "Create account" : "Sign in"}</button>
               </form>
-              <button className="mt-4 text-sm underline" disabled={!!busy} onClick={() => { setSignup(!signup); setError(""); }}>
+              <button className="mt-4 text-sm underline" disabled={!!busy} onClick={() => { setSignup(!signup); setShowPassword(false); setError(""); }}>
                 {signup ? "Already registered? Sign in" : "New here? Create an account"}
               </button>
             </section>
