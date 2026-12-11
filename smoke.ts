@@ -48,6 +48,8 @@ async function main() {
   await register();
   const owner = cookie;
   const doc = await call("documents", 201, file("Annual leave allowance is 18 days per calendar year.", "Handbook.pdf"));
+  assert.match((await call("account/login", 401, json({ email: "nobody@example.test", password: "bad" }))).error, /Incorrect email or password/);
+  assert.match((await call("documents", 409, file("Duplicate", "Handbook.pdf"))).error, /Replace/);
   let response = await ask("What is the annual leave allowance?");
   assert.match(response.answer, /18 days/);
   assert.equal(response.sources[0].page, 1);
@@ -70,7 +72,7 @@ async function main() {
   assert.deepEqual(await call("documents", 200), []);
   assert.equal((await ask("What is the annual leave allowance?")).mode, "insufficient");
   const resume = await call("documents", 201, file(
-    "Example Person. +1 (202) 555-0147.\nEducation: Computer Science. Skills: TypeScript.\nSoftware developer with 1.6+ years of experience.\nEmployment History: Software Engineer at Example Labs.",
+    "Example Person. +1 (202) 555-0147.\nEducation: Computer Science. Skills: TypeScript.\nSoftware developer with 1.6+ years of experience.\nEmployment History: Example Labs, Software Engineer 08/2025.\nSample Studio, Developer Intern 07/2024.",
     "Sample resume.pdf",
   ));
   const phone = await ask("what is the phone number in the doc");
@@ -81,12 +83,23 @@ async function main() {
   assert.equal(overview.sources[0].documentId, resume.id);
   assert.match((await ask("what does the doc says")).answer, /résumé/);
   const experience = await ask("work experience of the candidate");
-  assert.match(experience.answer, /Software Engineer at Example Labs/);
+  assert.match(experience.answer, /Example Labs, Software Engineer/);
   assert.equal(experience.sources[0].documentId, resume.id);
   const duration = await ask("How many years of experience do i have");
   assert.equal(duration.answer, "1.6+ years of experience.");
   assert.equal(duration.sources[0].page, 1);
+  const employers = await ask("what are the companies I worked on in my experience");
+  assert.match(employers.answer, /Example Labs and Sample Studio/);
+  assert.equal(employers.sources[0].page, 1);
   await call("documents/" + resume.id, 200, { method: "DELETE" });
+  const table = await call("documents", 201, file(
+    "Plan        Monthly price\nStandard    25 USD\nPremium     45 USD",
+    "Pricing.pdf",
+  ));
+  const pricing = await ask("What is the monthly price for Premium?");
+  assert.equal(pricing.sources[0].documentId, table.id);
+  assert.match(pricing.sources[0].text, /Standard[^\n]+25 USD\s*\n\s*Premium[^\n]+45 USD/);
+  await call("documents/" + table.id, 200, { method: "DELETE" });
   await call("logout", 200, { method: "POST" });
   cookie = owner;
   await call("documents", 401);

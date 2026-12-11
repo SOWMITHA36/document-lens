@@ -6,7 +6,7 @@ Sign up, upload your documents, and ask questions with source passages you can v
 
 Use Node.js 22.18+ or 24 LTS. Install dependencies once with `npm ci`. Run **`npm start`** to start the Next.js UI and Express API together, then open http://127.0.0.1:3000.
 
-The app works locally without credentials in excerpt mode. To enable generated RAG answers, copy `.env.example` to `.env.local`, set `OPENAI_API_KEY`, and restart. Only the Express process reads the key. When generation is enabled, the API sends the question and up to four relevant text passages to OpenAI. Use files you are authorized to share with the model provider.
+The app works locally without credentials in excerpt mode. To enable generated RAG answers, copy `.env.example` to `.env.local`, set `OPENAI_API_KEY`, and restart. Only the Express process reads the key. Open **Account → Settings** and select generated answers. That mode sends the question and up to four relevant passages to OpenAI. The same menu lets users open citations by default or sign out. Preferences are stored per account in the current browser.
 
 ## How it works
 
@@ -24,7 +24,7 @@ I would defend querying only the active documents owned by the signed-in account
 
 Keyword retrieval makes ranking transparent and runnable without a vector service, but it misses paraphrases and can retrieve a related passage that lacks the answer. Excerpt mode reports what it found. Generation uses a prompt that treats documents as untrusted and a server-side source-ID check. A valid citation still cannot prove that every generated claim follows from the evidence. Adversarial content and unsupported claims are the biggest model risks; excerpts and direct source inspection help users verify answers.
 
-This version extracts text from PDFs with selectable text. Complex tables may lose column relationships, and scanned PDFs need OCR. I deferred layout-aware parsing, OCR, embedding search, document previews, follow-up context, and persistent chat to keep setup small and prioritize source lifecycle. The local store contains extracted text in plaintext and assumes a trusted OS account. Deletion applies to the active store, with separate handling needed for backups, external provider retention, and answers already delivered to another browser tab. The local demo uses HTTP; HTTPS, secure cookies, and stronger abuse controls would be required for internet deployment.
+This version extracts selectable PDF text and uses text positions to preserve likely row breaks and column spacing. Complex tables can still lose relationships between cells, and scanned PDFs need OCR. I deferred semantic table parsing, OCR, embedding search, document previews, follow-up context, and persistent chat to keep setup small and prioritize source lifecycle. The local store contains extracted text in plaintext and assumes a trusted OS account. Deletion applies to the active store, with separate handling needed for backups, external provider retention, and answers already delivered to another browser tab. The local demo uses HTTP. Internet deployment would require HTTPS, secure cookies, and stronger abuse controls.
 
 ## Checks
 
