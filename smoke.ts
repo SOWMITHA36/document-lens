@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+const base = process.env.APP_URL || "http://127.0.0.1:3000";
+let cookie = "";
+async function call(route: string, status: number, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  if (cookie) headers.set("Cookie", cookie);
+  const response = await fetch(base + "/api/" + route, { ...init, headers });
+  const raw = await response.text();
+  assert.equal(response.status, status, raw);
+  if (response.headers.get("set-cookie")) cookie = response.headers.get("set-cookie")!.split(";")[0];
+  return JSON.parse(raw);
+}
+const json = (body: object) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const register = () => call("account/signup", 200, json({ email: randomUUID() + "@example.test", password: "sample-password" }));
+function pdf(text: string) {
+  const stream = "BT /F1 14 Tf 50 700 Td (" + text + ") Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length " + stream.length + " >>\nstream\n" + stream + "\nendstream",
+  ];
+  let bytes = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = bytes.length;
+    bytes += (index + 1) + " 0 obj\n" + object + "\nendobj\n";
+    return offset;
+  });
+  const start = bytes.length;
+  return bytes + "xref\n0 6\n0000000000 65535 f \n" + offsets.map(offset =>
+    String(offset).padStart(10, "0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n" + start + "\n%%EOF\n";
+}
+function file(text: string, name: string) {
+  const form = new FormData();
+  form.append("file", new Blob([name.endsWith(".pdf") ? pdf(text) : text]), name);
+  return { method: "POST", body: form };
+}
+const ask = (question: string) => call("chat", 200, json({ question }));
+
+async function main() {
+  await call("documents", 401);
+  await register();
+  const owner = cookie;
+  const doc = await call("documents", 201, file("Annual leave allowance is 18 days per calendar year.", "Handbook.pdf"));
+  let response = await ask("What is the annual leave allowance?");
+  assert.match(response.answer, /18 days/);
+  assert.equal(response.sources[0].page, 1);
+  assert.equal(response.sources[0].version, 1);
+  cookie = "";
+  await register();
+  assert.deepEqual(await call("documents", 200), []);
+  assert.equal((await ask("What is the annual leave allowance?")).mode, "insufficient");
+  await call("documents/" + doc.id, 404, { method: "DELETE" });
+  await call("documents/" + doc.id, 404, file("Other account", "Other.txt"));
+  cookie = owner;
+  await call("documents/" + doc.id, 422, file("", "Bad.zip"));
+  assert.match((await ask("What is the annual leave allowance?")).answer, /18 days/);
+  await call("documents/" + doc.id, 200, file("Annual leave allowance is 24 days per calendar year.", "Handbook.txt"));
+  response = await ask("What is the annual leave allowance?");
+  assert.match(response.answer, /24 days/);
+  assert.equal(response.sources[0].version, 2);
+  assert.equal((await ask("What about whale migration?")).mode, "insufficient");
+  await call("documents/" + doc.id, 200, { method: "DELETE" });
+  assert.deepEqual(await call("documents", 200), []);
+  assert.equal((await ask("What is the annual leave allowance?")).mode, "insufficient");
+  await call("logout", 200, { method: "POST" });
+  cookie = owner;
+  await call("documents", 401);
+  console.log("Passed: auth, PDF page citation, account isolation, failed replacement, versioning, abstention, deletion and logout.");
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

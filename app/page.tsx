@@ -1,0 +1,182 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+
+type Doc = { id: string; title: string; version: number; passages: number };
+type Answer = {
+  answer: string;
+  mode: "excerpt" | "generated" | "insufficient";
+  sources: { documentId: string; title: string; version: number; page: number; text: string }[];
+};
+async function api<T>(route: string, init?: RequestInit): Promise<T> {
+  const response = await fetch("/api/" + route, { ...init, cache: "no-store" });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body.error || "The workspace could not complete the request.");
+  return body;
+}
+const postJson = (input: object) => ({
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+});
+
+export default function Home() {
+  const [email, setEmail] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [signup, setSignup] = useState(true);
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [replace, setReplace] = useState("");
+  const [question, setQuestion] = useState("");
+  const [conversation, setConversation] = useState<{ question: string; result: Answer }[]>([]);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<{email: string}>("me").then(async user => {
+      const documents = await api<Doc[]>("documents");
+      setDocs(documents);
+      setEmail(user.email);
+    }).catch(() => {}).finally(() => setReady(true));
+  }, []);
+  async function run(label: string, operation: () => Promise<void>) {
+    setError("");
+    setBusy(label);
+    try { await operation(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "Something went wrong."); }
+    finally { setBusy(""); }
+  }
+  async function authenticate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    await run("Signing in…", async () => {
+      const user = await api<{ email: string }>("account/" + (signup ? "signup" : "login"), postJson({
+        email: fields.get("email"), password: fields.get("password"),
+      }));
+      setDocs(await api<Doc[]>("documents"));
+      setEmail(user.email);
+    });
+  }
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    await run("Reading document…", async () => {
+      const updated = await api<Doc>("documents" + (replace ? "/" + replace : ""), { method: "POST", body: fields });
+      setDocs(current => [...current.filter(item => item.id !== updated.id), updated]);
+      if (replace) setConversation([]);
+      setReplace("");
+      form.reset();
+    });
+  }
+  async function remove(doc: Doc) {
+    if (!window.confirm("Delete " + doc.title + " from your library?")) return;
+    await run("Deleting…", async () => {
+      await api("documents/" + doc.id, { method: "DELETE" });
+      setDocs(current => current.filter(item => item.id !== doc.id));
+      if (replace === doc.id) setReplace("");
+      setConversation([]);
+    });
+  }
+  async function ask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const prompt = question.trim();
+    if (!prompt) return;
+    await run("Finding evidence…", async () => {
+      const result = await api<Answer>("chat", postJson({ question: prompt }));
+      setConversation(current => [...current, { question: prompt, result }]);
+      setQuestion("");
+    });
+  }
+  async function logout() {
+    await run("Signing out…", async () => {
+      await api("logout", { method: "POST" });
+      setConversation([]);
+      setQuestion("");
+      setReplace("");
+      setDocs([]);
+      setEmail(null);
+      setSignup(false);
+    });
+  }
+  return (
+    <div className="mx-auto max-w-6xl px-5">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-emerald-950/15 py-5">
+        <div className="flex items-center gap-3">
+          <span aria-hidden="true" className="grid h-10 w-10 place-items-center rounded-xl bg-emerald-950 font-serif text-2xl text-lime-200">D</span>
+          <span className="text-lg font-semibold tracking-tight">Document Lens</span>
+        </div>
+        {email && <div className="flex items-center gap-4 text-sm"><span className="break-all">{email}</span>
+          <button className="underline" disabled={!!busy} onClick={logout}>Sign out</button></div>}
+      </header>
+      <main className="py-10">
+        {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {busy && <p role="status" className="mb-4 text-sm text-emerald-800">{busy}</p>}
+        {!ready ? <p role="status">Opening workspace…</p> : !email ? (
+          <div className="grid items-center gap-8 lg:grid-cols-[1.2fr_1fr] lg:py-12">
+            <div className="rounded-3xl bg-emerald-950 px-8 py-14 text-white md:p-14">
+              <h1 className="max-w-lg font-serif text-5xl leading-tight md:text-6xl">Chat with your documents</h1>
+              <p className="mt-5 max-w-sm text-base leading-relaxed text-emerald-100">Upload your files, ask a question, and check the source passage.</p>
+            </div>
+            <section className="card mx-auto w-full max-w-md">
+              <h2 className="mb-5 font-serif text-3xl">{signup ? "Create an account" : "Sign in"}</h2>
+              <form className="space-y-4" onSubmit={authenticate}>
+                <label className="block text-sm font-medium">Email<input className="entry mt-1" name="email" type="email" autoComplete="email" required /></label>
+                <label className="block text-sm font-medium">Password<input className="entry mt-1" name="password" type="password" autoComplete={signup ? "new-password" : "current-password"} minLength={8} maxLength={128} required /></label>
+                <button className="action w-full" disabled={!!busy}>{signup ? "Create account" : "Sign in"}</button>
+              </form>
+              <button className="mt-4 text-sm underline" disabled={!!busy} onClick={() => { setSignup(!signup); setError(""); }}>
+                {signup ? "Already registered? Sign in" : "New here? Create an account"}
+              </button>
+            </section>
+          </div>
+        ) : (
+          <div className="grid items-start gap-6 md:grid-cols-[19rem_minmax(0,1fr)]">
+            <aside className="card">
+              <h2 className="font-serif text-2xl">Your library</h2>
+              <form onSubmit={upload} className="mt-4 space-y-3">
+                <label className="block text-sm font-semibold">{replace ? "Replacement file" : "Add a document"}
+                  <input className="mt-2 block w-full text-xs file:mr-2 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:text-emerald-900"
+                    type="file" name="file" accept=".pdf,.txt,.md" required />
+                </label>
+                <p className="text-xs text-slate-600">PDF, TXT, or Markdown · up to 8 MB</p>
+                <div className="flex items-center gap-3">
+                  <button className="action" disabled={!!busy}>{replace ? "Replace file" : "Upload"}</button>
+                  {replace && <button type="button" className="text-sm underline" onClick={() => setReplace("")}>Cancel</button>}
+                </div>
+              </form>
+              <ul className="mt-5 divide-y divide-emerald-950/10 border-t border-emerald-950/10">
+                {docs.map(doc => <li key={doc.id} className="py-3">
+                  <p className="break-words text-sm font-semibold">{doc.title}</p>
+                  <p className="text-xs text-slate-600">Version {doc.version} · {doc.passages} passages</p>
+                  <div className="mt-2 flex gap-3 text-xs">
+                    <button className="underline" aria-pressed={replace === doc.id} disabled={!!busy} onClick={() => setReplace(doc.id)}>Replace</button>
+                    <button className="text-red-800 underline" disabled={!!busy} onClick={() => remove(doc)}>Delete</button>
+                  </div>
+                </li>)}
+              </ul>
+            </aside>
+            <section className="card min-h-96">
+              <h1 className="font-serif text-3xl">Ask your library</h1>
+              {!conversation.length && <p className="mt-3 text-sm text-slate-600">
+                {docs.length ? "Ask a question about your uploaded documents." : "Upload a document to start asking questions."}
+              </p>}
+              <div className="space-y-5" aria-live="polite">
+                {conversation.map(({ question, result }, index) => <article key={index} className="mt-5 rounded-xl bg-emerald-50/70 p-4">
+                  <h2 className="break-words font-semibold">{question}</h2>
+                  {result.mode === "excerpt" && <p className="mt-3 text-xs font-semibold uppercase tracking-wide">Closest passage</p>}
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{result.answer}</p>
+                  {result.sources.map((source, i) => <details key={i} className="mt-3 rounded-lg border border-emerald-950/10 bg-white p-3 text-sm">
+                    <summary className="cursor-pointer break-words font-medium">{source.title} · v{source.version}{source.page > 0 && " · page " + source.page}</summary>
+                    <p className="mt-2 break-words leading-relaxed text-slate-700">{source.text}</p>
+                  </details>)}
+                </article>)}
+              </div>
+              <form onSubmit={ask} className="mt-6 flex flex-col gap-2 sm:flex-row">
+                <input aria-label="Question" className="entry min-w-0" value={question} onChange={event => setQuestion(event.target.value)}
+                  placeholder="What would you like to know?" maxLength={1000} required disabled={!docs.length || !!busy} />
+                <button className="action" disabled={!docs.length || !!busy || !question.trim()}>Ask</button>
+              </form>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

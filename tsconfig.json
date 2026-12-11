@@ -18,7 +18,10 @@
       {
         "name": "next"
       }
-    ]
+    ],
+    "allowJs": true,
+    "incremental": true,
+    "resolveJsonModule": true
   },
   "include": [
     "**/*.ts",
