@@ -469,8 +469,9 @@ app.post("/api/chat", auth, async (req, res) => {
   }
   const latest = userFor(req);
   if (!latest) return res.status(401).json({ error: "Please sign in." });
-  if (evidence.some(source => !latest.docs.some(doc => doc.id === source.documentId && doc.version === source.version))) {
-    for (const source of evidence) discardEmbeddings(source.documentId);
+  const usedSources = [...evidence, ...output.sources];
+  if (usedSources.some(source => !latest.docs.some(doc => doc.id === source.documentId && doc.version === source.version))) {
+    for (const source of usedSources) discardEmbeddings(source.documentId);
     return res.status(409).json({ error: "A source changed during this answer. Ask again." });
   }
   return res.json(output);

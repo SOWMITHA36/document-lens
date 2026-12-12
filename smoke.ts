@@ -135,6 +135,20 @@ async function main() {
   assert.equal(tools.answer, "New Relic and Grafana");
   assert.equal(tools.sources[0].documentId, technical.id);
   assert.equal((await ask("What salary did I earn?")).mode, "insufficient");
+  const history = await call("documents", 201, file([
+    "EXPERIENCE",
+    "Tenant Inc., Software Engineer 08/2025",
+    "Built UI components with Vue.js.",
+    "Effy, Junior Developer Intern 07/2024",
+    "Chennai, India",
+    "Developed web applications and REST APIs using JavaScript and Node.js.",
+    "Worked on backend logic and workflow automations to improve operational efficiency.",
+    "Collaborated in an Agile team using Git and Jira for sprint-based development.",
+    "EDUCATION",
+  ].join("\n"), "Work History.txt"));
+  const internship = await ask("What did I work on during my internship at Effy?");
+  assert.match(internship.answer, /backend logic and workflow automations/);
+  assert.equal(internship.sources[0].documentId, history.id);
   await call("logout", 200, { method: "POST" });
   cookie = owner;
   await call("documents", 401);

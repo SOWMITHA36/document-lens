@@ -42,7 +42,8 @@ export function discardEmbeddings(documentId: string) {
 }
 const sentenceBreaks = new Intl.Segmenter("en", { granularity: "sentence" });
 function contexts(text: string) {
-  const segments = text.split(/\r?\n/).flatMap(line => [...sentenceBreaks.segment(line)].map(item => item.segment.trim())).filter(Boolean);
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const segments = lines.flatMap(line => [...sentenceBreaks.segment(line)].map(item => item.segment.trim())).filter(Boolean);
   const windows = segments.flatMap(segment => {
     const words = segment.split(/\s+/);
     if (words.length <= 65) return [segment];
@@ -53,7 +54,13 @@ function contexts(text: string) {
     }
     return pieces;
   });
-  return [...new Set([text, ...windows.filter(part => part.split(/\s+/).length >= 3)])];
+  // Overlapping line groups retain headings and neighboring bullets as evidence.
+  const neighboring = lines.flatMap((_, index) => {
+    if (index + 2 >= lines.length) return [];
+    const group = lines.slice(index, index + 5).join("\n");
+    return group.split(/\s+/).length <= 100 ? [group] : [];
+  });
+  return [...new Set([text, ...windows.filter(part => part.split(/\s+/).length >= 3), ...neighboring])];
 }
 type Context = Passage & { context: string };
 async function embedDocument(passages: Context[]) {
@@ -92,7 +99,12 @@ export async function semanticMatches<T extends Passage>(question: string, passa
     const vectors = await embedDocument(group);
     group.forEach((source, i) => matches.push({ source, score: similarity(query, vectors[i]) }));
   }
-  return matches.filter(item => item.score >= 0.36).sort((a, b) => b.score - a.score).slice(0, 4);
+  const ranked = matches.filter(item => item.score >= 0.36).sort((a, b) => b.score - a.score);
+  const isNeighborGroup = ({ source }: (typeof ranked)[number]) =>
+    source.context !== source.text && source.context.includes("\n");
+  // Try a direct answer before widening to neighboring lines that may include another topic.
+  return [...ranked.filter(item => !isNeighborGroup(item)).slice(0, 4),
+    ...ranked.filter(isNeighborGroup).slice(0, 3)];
 }
 
 async function verifiedSpan(
