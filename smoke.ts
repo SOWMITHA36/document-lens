@@ -119,6 +119,22 @@ async function main() {
   assert.equal(paraphrase.sources[0].documentId, parking.id);
   assert.equal((await ask("Is a permit required for employee parking?")).mode, "insufficient");
   await call("documents/" + parking.id, 200, { method: "DELETE" });
+  const technical = await call("documents", 201, file([
+    "Software developer with 1.6+ years of experience.",
+    "Work History",
+    "Resolved production issues through root cause analysis, using New Relic and Grafana for application monitoring.",
+    "Skills",
+    "Languages: JavaScript, Python, Java.",
+    "Databases: MySQL, PostgreSQL, MongoDB.",
+    "Tools: Git, Jira and Docker.",
+  ].join("\n"), "Technical profile.txt"));
+  const databases = await ask("Which databases have I used?");
+  assert.equal(databases.answer, "MySQL, PostgreSQL, MongoDB");
+  assert.equal(databases.sources[0].documentId, technical.id);
+  const tools = await ask("Which tools did I use to investigate production issues?");
+  assert.equal(tools.answer, "New Relic and Grafana");
+  assert.equal(tools.sources[0].documentId, technical.id);
+  assert.equal((await ask("What salary did I earn?")).mode, "insufficient");
   await call("logout", 200, { method: "POST" });
   cookie = owner;
   await call("documents", 401);

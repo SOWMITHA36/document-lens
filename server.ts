@@ -408,7 +408,7 @@ app.post("/api/chat", auth, async (req, res) => {
   const focused = overviewQuestion || experience.length
     ? (overviewQuestion ? candidates : experience).slice(0, 4).map(({ words: _words, ...source }) => source)
     : [];
-  let semantic: Source[] = [];
+  let semantic: (Source & { context: string })[] = [];
   if (candidates.length) {
     try {
       semantic = (await semanticMatches(question, candidates.map(({ words: _words, ...source }) => source)))
@@ -459,7 +459,10 @@ app.post("/api/chat", auth, async (req, res) => {
   if (!generated && !focused.length && semantic.length) {
     try {
       const match = await readAnswer(question, semantic);
-      if (match) output = extracted(match.answer, [match.source]);
+      if (match) {
+        const { context: _context, ...source } = match.source;
+        output = extracted(match.answer, [source]);
+      }
     } catch {
       // Retain the cited preview or abstain when local QA is unavailable.
     }
