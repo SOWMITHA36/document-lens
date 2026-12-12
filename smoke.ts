@@ -113,6 +113,12 @@ async function main() {
   assert.equal(pricing.sources[0].documentId, table.id);
   assert.match(pricing.sources[0].text, /Standard[^\n]+25 USD\s*\n\s*Premium[^\n]+45 USD/);
   await call("documents/" + table.id, 200, { method: "DELETE" });
+  const parking = await call("documents", 201, file("Employee parking costs 35 dollars per month.", "Parking.txt"));
+  const paraphrase = await ask("What is the price of leaving a vehicle at work?");
+  assert.equal(paraphrase.answer, "35 dollars per month");
+  assert.equal(paraphrase.sources[0].documentId, parking.id);
+  assert.equal((await ask("Is a permit required for employee parking?")).mode, "insufficient");
+  await call("documents/" + parking.id, 200, { method: "DELETE" });
   await call("logout", 200, { method: "POST" });
   cookie = owner;
   await call("documents", 401);

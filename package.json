@@ -2,31 +2,35 @@
   "name": "document-lens",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18.0" },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "start": "concurrently -k \"node --env-file-if-exists=.env.local server.ts\" \"next dev -H 127.0.0.1 -p 3000\"",
     "build": "next build",
     "check": "tsc --noEmit",
-    "smoke": "node smoke.ts"
+    "smoke": "node smoke.ts",
+    "models": "node --input-type=module -e \"import('./local-ai.ts').then(model => model.prepareModels()).then(() => console.log('Local AI models ready.'))\""
   },
   "dependencies": {
-    "next": "^15.5.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
+    "@huggingface/transformers": "^3.8.1",
+    "autoprefixer": "^10.4.0",
+    "concurrently": "^9.2.0",
     "express": "^5.1.0",
     "multer": "^2.0.2",
+    "next": "^15.5.0",
     "pdfjs-dist": "4.8.69",
-    "concurrently": "^9.2.0",
-    "tailwindcss": "^3.4.17",
     "postcss": "^8.5.0",
-    "autoprefixer": "^10.4.0"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwindcss": "^3.4.17"
   },
   "devDependencies": {
-    "typescript": "^5.9.0",
+    "@types/express": "^5.0.0",
+    "@types/multer": "^2.0.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/express": "^5.0.0",
-    "@types/multer": "^2.0.0"
+    "typescript": "^5.9.0"
   }
 }

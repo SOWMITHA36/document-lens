@@ -3,6 +3,7 @@ import multer from "multer";
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { discardEmbeddings, prepareModels, readAnswer, semanticMatches } from "./local-ai.ts";
 
 type Passage = { page: number; text: string };
 type Doc = { id: string; title: string; version: number; passages: Passage[] };
@@ -263,6 +264,7 @@ app.post("/api/documents{/:id}", auth, upload.single("file"), async (req, res) =
     const owner = draft.users.find(u => u.email === user.email)!;
     owner.docs = [...owner.docs.filter(item => item.id !== doc.id), doc];
   });
+  discardEmbeddings(doc.id);
   return res.status(previous ? 200 : 201).json(summary(doc));
 });
 app.delete("/api/documents/:id", auth, (req, res) => {
@@ -272,6 +274,7 @@ app.delete("/api/documents/:id", auth, (req, res) => {
     const owner = draft.users.find(u => u.email === user.email)!;
     owner.docs = owner.docs.filter(doc => doc.id !== req.params.id);
   });
+  discardEmbeddings(req.params.id);
   return res.json({});
 });
 
@@ -402,13 +405,27 @@ app.post("/api/chat", auth, async (req, res) => {
     return { source, count: matches.length, score: matches.reduce((sum, weight) => sum + weight, 0) };
   }).filter(item => item.count >= Math.max(1, Math.ceil(query.length * 0.55)))
     .sort((a, b) => b.score - a.score).slice(0, 4).map(item => item.source);
-  const evidence = overviewQuestion || experience.length
+  const focused = overviewQuestion || experience.length
     ? (overviewQuestion ? candidates : experience).slice(0, 4).map(({ words: _words, ...source }) => source)
-    : ranked;
+    : [];
+  let semantic: Source[] = [];
+  if (candidates.length) {
+    try {
+      semantic = (await semanticMatches(question, candidates.map(({ words: _words, ...source }) => source)))
+        .map(match => match.source);
+    } catch {
+      // Keep the workspace usable when model files or the CPU runtime are unavailable.
+    }
+  }
+  const rankedSources = [...focused, ...semantic, ...ranked];
+  const evidence = rankedSources.filter((source, index) => rankedSources.findIndex(item =>
+    item.documentId === source.documentId && item.page === source.page && item.text === source.text) === index).slice(0, 4);
   if (!evidence.length) return res.json(unsure);
   const passage = evidence[0].text.replace(/\s+/g, " ");
   const preview = passage.length <= 260 ? passage : passage.slice(0, 260).replace(/\s+\S*$/, "") + "…";
-  let output = { answer: preview, sources: evidence.slice(0, 1), mode: "excerpt" };
+  let output: { answer: string; sources: Source[]; mode: string } =
+    focused.length || ranked.length ? { answer: preview, sources: evidence.slice(0, 1), mode: "excerpt" } : unsure;
+  let generated = false;
   if (generate) {
     try {
       const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -426,18 +443,31 @@ app.post("/api/chat", auth, async (req, res) => {
       const result = JSON.parse(raw.choices[0].message.content);
       const ids: unknown = result.sources;
       if (Array.isArray(ids) && ids.every(id => Number.isInteger(id) && id > 0 && id <= evidence.length)) {
-        if (!ids.length) output = unsure;
+        if (!ids.length) {
+          output = unsure;
+          generated = true;
+        }
         else if (typeof result.answer === "string" && result.answer.trim() && result.answer.length <= 5000) {
           output = { answer: result.answer.trim(), sources: [...new Set<number>(ids)].map(id => evidence[id - 1]), mode: "generated" };
+          generated = true;
         }
       }
     } catch {
       // Retrieval still works if the model is unavailable.
     }
   }
+  if (!generated && !focused.length && semantic.length) {
+    try {
+      const match = await readAnswer(question, semantic);
+      if (match) output = extracted(match.answer, [match.source]);
+    } catch {
+      // Retain the cited preview or abstain when local QA is unavailable.
+    }
+  }
   const latest = userFor(req);
   if (!latest) return res.status(401).json({ error: "Please sign in." });
   if (evidence.some(source => !latest.docs.some(doc => doc.id === source.documentId && doc.version === source.version))) {
+    for (const source of evidence) discardEmbeddings(source.documentId);
     return res.status(409).json({ error: "A source changed during this answer. Ask again." });
   }
   return res.json(output);
@@ -449,4 +479,8 @@ app.use((error: unknown, _req: express.Request, res: express.Response, _next: ex
   return res.status(500).json({ error: "The request could not be completed." });
 });
 const apiPort = Number(process.env.API_PORT || "3001");
-app.listen(apiPort, "127.0.0.1").on("listening", () => console.log("API listening on http://127.0.0.1:" + apiPort));
+app.listen(apiPort, "127.0.0.1").on("listening", () => {
+  console.log("API listening on http://127.0.0.1:" + apiPort);
+  void prepareModels().then(() => console.log("Local AI models ready."))
+    .catch(() => console.error("Local AI models unavailable. Run npm run models to prepare them."));
+});
