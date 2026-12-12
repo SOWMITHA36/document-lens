@@ -2,6 +2,8 @@
 
 Sign up, upload your documents, and ask questions with source passages you can verify.
 
+[Watch the submission demo](https://github.com/SOWMITHA36/document-lens/releases/download/submission/document-lens-demo.mp4).
+
 ## Run locally
 
 Use Node.js 22.18+ or 24 LTS. Install dependencies once with `npm ci`. Run `npm run models` once while online to download the local search and question-answering models. Run **`npm start`** to start the Next.js UI and Express API together, then open http://127.0.0.1:3000. The server also attempts to load the models at startup. They run on the CPU and their weights are cached locally.
