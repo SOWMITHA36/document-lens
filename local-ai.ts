@@ -43,7 +43,9 @@ export function discardEmbeddings(documentId: string) {
 const sentenceBreaks = new Intl.Segmenter("en", { granularity: "sentence" });
 function contexts(text: string) {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const segments = lines.flatMap(line => [...sentenceBreaks.segment(line)].map(item => item.segment.trim())).filter(Boolean);
+  const sentenceSegments = (value: string) => [...sentenceBreaks.segment(value)].map(item => item.segment.trim());
+  const sentences = sentenceSegments(lines.join(" "));
+  const segments = [...sentences, ...lines.flatMap(sentenceSegments)].filter(Boolean);
   const windows = segments.flatMap(segment => {
     const words = segment.split(/\s+/);
     if (words.length <= 65) return [segment];
@@ -103,29 +105,33 @@ export async function semanticMatches<T extends Passage>(question: string, passa
   const isNeighborGroup = ({ source }: (typeof ranked)[number]) =>
     source.context !== source.text && source.context.includes("\n");
   // Try a direct answer before widening to neighboring lines that may include another topic.
-  return [...ranked.filter(item => !isNeighborGroup(item)).slice(0, 4),
+  return [...ranked.filter(item => !isNeighborGroup(item)).slice(0, 8),
     ...ranked.filter(isNeighborGroup).slice(0, 3)];
 }
 
-async function verifiedSpan(
-  model: Awaited<ReturnType<typeof getReader>>, question: string, passage: string, minimum: number,
+async function proposeSpan(
+  model: Awaited<ReturnType<typeof getReader>>, question: string, passage: string,
 ) {
   const output = await model(question, passage);
   const result = Array.isArray(output) ? output[0] : output;
-  const answer = result.answer.trim();
-  const start = passage.toLowerCase().indexOf(answer.toLowerCase());
-  if (start < 0 || !answer || answer.length > 180 || result.score < minimum) return undefined;
-  return passage.slice(start, start + answer.length);
+  return { answer: result.answer.trim(), score: result.score };
 }
+const spanKey = (value: string) => value.toLowerCase().replace(/\s*([.,:/-])\s*/g, "$1").replace(/[.!?]+$/, "");
 export async function readAnswer<T extends Context>(question: string, sources: T[]) {
   if (!sources.length) return undefined;
-  const primary = await getReader();
+  const readers = await Promise.all([getReader(), getSecondReader()]);
   for (const source of sources) {
     const passage = source.context.replace(/\s+/g, " ");
-    // Give the more relevant passage another chance before asking a less relevant one.
-    const answer = await verifiedSpan(primary, question, passage, 0.55) ??
-      await getSecondReader().then(model => verifiedSpan(model, question, passage, 0.40)).catch(() => undefined);
-    if (answer) return { answer, source };
+    const proposals = await Promise.all(readers.map(model => proposeSpan(model, question, passage)));
+    const [first, other] = proposals.map(item => spanKey(item.answer)).sort((a, b) => a.length - b.length);
+    if (!first || !other.includes(first) || other === spanKey(passage) || other.length > 180) continue;
+    const [weak, strong] = proposals.map(item => item.score).sort((a, b) => a - b);
+    if (weak < (first === other ? 0.02 : 0.25) || strong < 0.40) continue;
+    for (const candidate of proposals) {
+      if (spanKey(candidate.answer) !== other) continue;
+      const start = passage.toLowerCase().indexOf(candidate.answer.toLowerCase());
+      if (start >= 0) return { answer: passage.slice(start, start + candidate.answer.length), source };
+    }
   }
   return undefined;
 }
